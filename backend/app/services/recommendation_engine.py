@@ -169,7 +169,6 @@ class HybridRecommendationEngine:
         - Must be available in user's country
         - Must be available on at least one subscribed platform
         - Must match preferred content type
-        - Must have at least one preferred language
         - Must have at least one preferred genre
         
         Args:
@@ -194,15 +193,11 @@ class HybridRecommendationEngine:
             if title.content_type not in user_prefs.preferred_content_types:
                 continue
             
-            # 4. Language match (at least one)
-            if not any(lang in user_prefs.preferred_languages for lang in title.languages):
-                continue
-            
-            # 5. Genre match (at least one)
+            # 4. Genre match (at least one)
             if not any(genre in user_prefs.favorite_genres for genre in title.genres):
                 continue
             
-            # 6. Exclude titles user already has feedback on (already decided)
+            # 5. Exclude titles user already has feedback on (already decided)
             if feedback:
                 decided = set(
                     feedback.liked_titles
@@ -276,7 +271,6 @@ class HybridRecommendationEngine:
         
         Factors:
         - Genre match (higher if in top preferences)
-        - Language match (higher if in preferred list)
         - Content type match
         
         Returns:
@@ -294,14 +288,9 @@ class HybridRecommendationEngine:
             genre_score = 100 * (1 - np.mean(genre_matches))
             score += genre_score * 0.5  # 50% of this component
         
-        # Language matching: primary language boost
-        primary_lang = user_prefs.preferred_languages[0] if user_prefs.preferred_languages else None
-        if primary_lang and primary_lang in title.languages:
-            score += 25  # 25% of this component
-        
         # Content type bonus
         if title.content_type in user_prefs.preferred_content_types:
-            score += 25  # 25% of this component
+            score += 50  # 50% of this component
         
         return min(score, 100.0)
     

@@ -184,12 +184,6 @@ export default function ResultsPage() {
       return Math.round(weighted);
     };
 
-    if (preferredLanguages.length > 0) {
-      filtered = filtered.filter((rec) =>
-        preferredLanguages.includes((rec.movie.language || '').toLowerCase())
-      );
-    }
-
     // Content type filter
     if (filters.contentType !== 'all') {
       filtered = filtered.filter((rec) => {
@@ -392,7 +386,7 @@ export default function ResultsPage() {
           </p>
           {selectedLanguages.length > 0 && (
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-accent">
-              Language filter active: {selectedLanguages.join(' • ')}
+              Language preference boost: {selectedLanguages.join(' • ')}
             </p>
           )}
           <p className="text-xs text-brand-text-muted">

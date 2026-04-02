@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 import hashlib
 from typing import List
-from urllib.parse import quote_plus
 from uuid import uuid4
 from app.db.config import get_db
 from app.models.models import User, RecommendationsLog, UserProfile, TitleFeedback, TitleRefinement, FeedbackTypeEnum, Title
@@ -64,12 +63,16 @@ PLATFORM_ALIASES = {
 }
 
 
-def _poster_url(title: str) -> str:
-    return f"https://via.placeholder.com/300x450/121826/f3f4f6?text={quote_plus(title)}"
+def _poster_url(title: str, explicit_url: str | None = None) -> str:
+    if explicit_url and explicit_url.strip():
+        return explicit_url
+    return "/poster-placeholder.svg"
 
 
-def _backdrop_url(title: str) -> str:
-    return f"https://via.placeholder.com/1600x900/121826/f3f4f6?text={quote_plus(title)}"
+def _backdrop_url(title: str, explicit_url: str | None = None) -> str:
+    if explicit_url and explicit_url.strip():
+        return explicit_url
+    return "/poster-placeholder.svg"
 
 
 def _user_tie_break(user_id: str, title_id: str) -> int:
@@ -267,19 +270,13 @@ _MAX_CATALOG_ROWS = 5_000  # Hard cap – loads ~80x fewer rows than the full 88
 
 def _build_catalog_from_db(
     db: Session,
-    preferred_languages: List[str] | None = None,
 ) -> List[dict]:
     """Build a scoring-ready catalog from the DB.
 
     Strategy:
-    - Always include the top *_MAX_CATALOG_ROWS* titles by IMDb rating (best quality).
-    - When the user has preferred non-English languages, also pull up to
-      *_MAX_CATALOG_ROWS* rows whose ``meta_info.original_language`` code matches,
-      so niche-language content is never starved by the quality cap.
+    - Include the top *_MAX_CATALOG_ROWS* titles by IMDb rating.
     - Deduplicates by title_id before returning.
     """
-    from sqlalchemy import text as sa_text
-
     def _rows_to_catalog(rows: list) -> List[dict]:
         catalog: List[dict] = []
         for row in rows:
@@ -328,6 +325,8 @@ def _build_catalog_from_db(
                     "rating": rating,
                     "content_rating": row.pin_code.value if row.pin_code else "PG-13",
                     "mainstream": mainstream,
+                    "poster_url": row.poster_url,
+                    "backdrop_url": row.backdrop_url,
                 }
             )
         return catalog
@@ -340,43 +339,6 @@ def _build_catalog_from_db(
         .all()
     )
     catalog = _rows_to_catalog(primary_rows)
-    seen_ids = {item["title_id"] for item in catalog}
-
-    # --- Language supplement: fetch additional rows for non-English preferences ---
-    if preferred_languages:
-        non_english = [
-            lang for lang in preferred_languages
-            if _normalize_language(lang) not in {"english", "en", ""}
-        ]
-        for lang in non_english:
-            lang_lower = _normalize_language(lang)
-            iso_code = next(
-                (k for k, v in LANGUAGE_CODE_TO_NAME.items() if v.lower() == lang_lower),
-                lang_lower[:2],
-            )
-            # Pull rows whose primary language or language code metadata mentions the preference.
-            lang_rows = (
-                db.query(Title)
-                .filter(
-                    sa_text(
-                        """
-                        JSON_EXTRACT(meta_info, '$.original_language') = :lang_code
-                        OR JSON_EXTRACT(meta_info, '$.language_codes') LIKE :lang_code_pattern
-                        """
-                    ).bindparams(
-                        lang_code=iso_code,
-                        lang_code_pattern=f'%\"{iso_code}\"%',
-                    )
-                )
-                .order_by(Title.imdb_rating.desc().nullslast())
-                .limit(_MAX_CATALOG_ROWS)
-                .all()
-            )
-            for item in _rows_to_catalog(lang_rows):
-                if item["title_id"] not in seen_ids:
-                    catalog.append(item)
-                    seen_ids.add(item["title_id"])
-
     return catalog
 
 
@@ -649,9 +611,8 @@ async def generate_recommendations(
         else ["movie"]
     )
     user_platforms = _user_platforms(user)
-    preferred_languages = _profile_languages(user_profile)
     psychometric_answers = user_profile.personality_profile if user_profile and user_profile.personality_profile else {}
-    live_catalog = _build_catalog_from_db(db, preferred_languages=preferred_languages)
+    live_catalog = _build_catalog_from_db(db)
     active_catalog = live_catalog if live_catalog else CATALOG
     catalog_by_title_id = {item["title_id"]: item for item in active_catalog}
 
@@ -701,18 +662,6 @@ async def generate_recommendations(
         if item["title_id"] not in hard_excluded_ids and item["title_id"] not in shown_ids
     ]
 
-    language_filtered_candidates = [
-        item
-        for item in candidates
-        if _language_matches_with_codes(
-            item.get("language"),
-            item.get("language_codes"),
-            preferred_languages,
-        )
-    ]
-    if preferred_languages:
-        candidates = language_filtered_candidates
-
     platform_filtered_candidates = [
         item
         for item in candidates
@@ -728,11 +677,6 @@ async def generate_recommendations(
             item for item in active_catalog
             if item["title_id"] not in hard_excluded_ids
             and item["title_id"] not in shown_ids
-            and _language_matches_with_codes(
-                item.get("language"),
-                item.get("language_codes"),
-                preferred_languages,
-            )
         ]
         if refill_candidates:
             candidates = refill_candidates
@@ -741,24 +685,13 @@ async def generate_recommendations(
             candidates = [
                 item for item in active_catalog
                 if item["title_id"] not in hard_excluded_ids
-                and _language_matches_with_codes(
-                    item.get("language"),
-                    item.get("language_codes"),
-                    preferred_languages,
-                )
             ]
 
     if not candidates:
-        # Sparse-language catalogs can exhaust quickly once feedback/shown exclusions
-        # are applied. Prefer returning relevant same-language repeats over an empty screen.
+        # Sparse catalogs can exhaust quickly once feedback/shown exclusions are applied.
         candidates = [
             item
             for item in active_catalog
-            if _language_matches_with_codes(
-                item.get("language"),
-                item.get("language_codes"),
-                preferred_languages,
-            )
         ]
 
     scored = []
@@ -784,7 +717,7 @@ async def generate_recommendations(
         ),
         reverse=True,
     )
-    top = scored[: max(1, request.limit)]
+    top = scored[: max(5, request.limit)]
 
     # Convert to recommendation schemas
     recommendations = []
@@ -800,8 +733,8 @@ async def generate_recommendations(
             description=rec["description"],
             year=rec["year"],
             runtime=rec["runtime"],
-            poster_url=_poster_url(rec["title"]),
-            backdrop_url=_backdrop_url(rec["title"]),
+            poster_url=_poster_url(rec["title"], rec.get("poster_url")),
+            backdrop_url=_backdrop_url(rec["title"], rec.get("backdrop_url")),
             genres=rec["genres"],
             rating=rec["rating"],
             content_rating=rec["content_rating"],

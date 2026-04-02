@@ -603,6 +603,10 @@ class RecommendationsRequest(BaseModel):
     limit: int = 8
     exclude_previously_shown: bool = True
 
+    @property
+    def effective_limit(self) -> int:
+        return max(5, self.limit)
+
 
 class RecommendationsResponse(BaseModel):
     """Response with list of recommendations"""

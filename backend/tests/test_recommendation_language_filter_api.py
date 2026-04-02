@@ -25,7 +25,7 @@ def api(method: str, path: str, data: dict | None = None):
         return error.code, json.loads(raw) if raw else {}
 
 
-class RecommendationLanguageFilterApiTests(unittest.TestCase):
+class RecommendationLanguageAgnosticApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         try:
@@ -82,25 +82,23 @@ class RecommendationLanguageFilterApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return recommendations_payload.get("recommendations", [])
 
-    def test_english_preferences_return_only_english_titles(self) -> None:
+    def test_english_preferences_still_return_recommendations(self) -> None:
         recommendations = self._create_profile_and_fetch_recommendations("English", "US")
 
         self.assertGreater(len(recommendations), 0)
-        languages = [item.get("language") for item in recommendations]
-        self.assertTrue(all(language == "English" for language in languages), languages)
+        self.assertTrue(all(item.get("title") for item in recommendations))
 
-    def test_tamil_preferences_do_not_return_other_languages(self) -> None:
+    def test_tamil_preferences_still_return_recommendations(self) -> None:
         recommendations = self._create_profile_and_fetch_recommendations("Tamil", "IN")
 
-        languages = [item.get("language") for item in recommendations]
-        self.assertTrue(all(language == "Tamil" for language in languages), languages)
+        self.assertGreater(len(recommendations), 0)
+        self.assertTrue(all(item.get("title") for item in recommendations))
 
-    def test_hindi_preferences_do_not_return_other_languages(self) -> None:
+    def test_hindi_preferences_still_return_recommendations(self) -> None:
         recommendations = self._create_profile_and_fetch_recommendations("Hindi", "IN")
 
         self.assertGreater(len(recommendations), 0)
-        languages = [item.get("language") for item in recommendations]
-        self.assertTrue(all(language == "Hindi" for language in languages), languages)
+        self.assertTrue(all(item.get("title") for item in recommendations))
 
 
 if __name__ == "__main__":

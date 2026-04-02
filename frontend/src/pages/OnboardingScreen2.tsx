@@ -32,15 +32,24 @@ import { getCurrentDayType, getGreeting, getDayInfo } from '@/utils/dayDetection
 
 export default function OnboardingScreen2() {
   const navigate = useNavigate();
-  const { goToStep, completeStep, updatePreferences } = useRecommendationStore();
+  const { goToStep, completeStep, updatePreferences, getPreferences } = useRecommendationStore();
 
   // Get day type for adaptive messaging
   const dayType = getCurrentDayType();
   const { dayName } = getDayInfo();
   const greeting = getGreeting();
 
-  // Initialize with empty answers
-  const initialAnswers: PsychometricAnswers = {};
+  const savedPreferences = getPreferences();
+
+  // Initialize with previously saved psychometric answers when available.
+  const initialAnswers: PsychometricAnswers =
+    Object.entries((savedPreferences.psychometricAnswers || {}) as Record<string, string | number>)
+      .reduce<PsychometricAnswers>((acc, [questionId, answerId]) => {
+        if (typeof answerId === 'string' && answerId.trim()) {
+          acc[questionId] = answerId;
+        }
+        return acc;
+      }, {});
   
   const [answers, setAnswers] = useState<PsychometricAnswers>(initialAnswers);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
@@ -60,10 +69,19 @@ export default function OnboardingScreen2() {
   }, [answers]);
 
   const handleAnswerSelect = (answerId: string) => {
-    setAnswers((prev: PsychometricAnswers) => ({
-      ...prev,
-      [currentQuestion.id]: answerId,
-    }));
+    setAnswers((prev: PsychometricAnswers) => {
+      const nextAnswers = {
+        ...prev,
+        [currentQuestion.id]: answerId,
+      };
+
+      // Persist as the user answers so revisits can restore selections.
+      updatePreferences({
+        psychometricAnswers: nextAnswers,
+      });
+
+      return nextAnswers;
+    });
   };
 
   const handleNext = () => {
